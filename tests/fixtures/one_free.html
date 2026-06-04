@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Client Service Centre</title></head>
+<body>
+<form>
+<input type="hidden" name="queueId" id="queueId" />
+<div class="section date-list ">
+  <div class="date one-queue">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Friday, June 5, 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <span>No available times</span>
+      </div>
+    </div>
+  </div>
+  <div class="date one-queue">
+    <div class="title title-padded d-flex">
+      <span class="header-text">Monday, June 8, 2026</span>
+    </div>
+    <ul class="times list-unstyled">
+      <li><a href="#" onclick="selectTime('q1','c1','2026-06-08T08:30:00','hashAAA')"><span>8:30 AM</span></a></li>
+      <li><a href="#" onclick="selectTime('q1','c1','2026-06-08T09:00:00','hashBBB')"><span>9:00 AM</span></a></li>
+      <li><a href="#" onclick="selectTime('q1','c1','2026-06-08T13:15:00','hashCCC')"><span>1:15 PM</span></a></li>
+    </ul>
+  </div>
+  <div class="date one-queue">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Tuesday, June 9, 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <span>No available times</span>
+      </div>
+    </div>
+  </div>
+</div>
+<input name="__RequestVerificationToken" type="hidden" value="CfDJ8FAKE-TOKEN-VALUE" /></form>
+
+<script>
+  setupSelectTimePage(false);
+  function selectTime(queueId, categoryId, dateTime, timeHash) {
+    submitCommand('SubmitTimeSelection');
+  }
+</script>
+</body>
+</html>

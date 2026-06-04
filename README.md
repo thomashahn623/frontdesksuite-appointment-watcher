@@ -132,6 +132,39 @@ systemctl --user enable --now frontdesk-watcher.service
 */5 * * * * /usr/bin/python3 /path/to/frontdesk_watcher.py "<booking-url>" --quiet --notify-command 'notify-send "Slot free" "$FDW_DAYS"'
 ```
 
+## Rust port
+
+A native Rust implementation with identical behaviour and CLI lives in
+[`rust/`](rust/). It has no Python runtime dependency and builds to a single
+static-ish binary.
+
+```bash
+cd rust
+cargo build --release
+./target/release/frontdesk-watcher "<booking-url>" --watch --interval 300
+```
+
+Both versions parse the same HTML fixtures, so they stay behaviourally in sync.
+See [rust/README.md](rust/README.md) for details.
+
+## Development & tests
+
+The Python parser, URL handling, HTTP flow (mocked) and CLI exit codes are
+covered by a pytest suite; the Rust port runs the same fixtures through
+`cargo test`.
+
+```bash
+# Python
+pip install -r requirements-dev.txt
+pytest                      # 23 tests
+
+# Rust
+cd rust && cargo test       # 12 tests
+```
+
+Both suites run in CI on every push (see
+[.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
 ## Notes & limitations
 
 - The tool follows the standard FrontDeskSuite flow. Some services add an extra

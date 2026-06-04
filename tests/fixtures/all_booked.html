@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><title>B&#xFC;rgerservice</title></head>
+<body>
+<form>
+<input type="hidden" name="queueId" id="queueId" />
+<div class="section date-list ">
+  <div class="date one-queue">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Freitag, 5. Juni 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span>Keine freien Termine</span>
+      </div>
+    </div>
+  </div>
+  <div class="date one-queue">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Montag, 8. Juni 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span>Keine freien Termine</span>
+      </div>
+    </div>
+  </div>
+  <div class="date one-queue">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Dienstag, 9. Juni 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span>Keine freien Termine</span>
+      </div>
+    </div>
+  </div>
+</div>
+<input name="__RequestVerificationToken" type="hidden" value="CfDJ8FAKE-TOKEN-VALUE" /></form>
+
+<script>
+  setupSelectTimePage(false);
+  // Global handler definition further down the page. A naive parser that just
+  // greps for "selectTime(" anywhere would wrongly flag the last day as free.
+  function selectTime(queueId, categoryId, dateTime, timeHash) {
+    document.getElementById('queueId').value = queueId;
+    submitCommand('SubmitTimeSelection');
+  }
+</script>
+</body>
+</html>

@@ -14,3 +14,7 @@ env/
 *.swp
 .idea/
 .vscode/
+
+# Rust
+/rust/target/
+**/*.rs.bk

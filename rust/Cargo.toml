@@ -1,0 +1,22 @@
+[package]
+name = "frontdesk-watcher"
+version = "0.1.0"
+edition = "2021"
+description = "Watch a FrontDeskSuite booking page and get notified when appointment slots open up."
+license = "MIT"
+repository = "https://github.com/thomashahn623/frontdesksuite-appointment-watcher"
+
+[[bin]]
+name = "frontdesk-watcher"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+url = "2"
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "cookies", "rustls-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = true
