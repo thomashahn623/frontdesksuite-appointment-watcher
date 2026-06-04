@@ -44,16 +44,53 @@ Requires Python 3.8+.
 
 ## Getting your booking URL
 
-1. Open the booking site for your office and click through to the point where it
-   shows you the **list of days / time selection** for the service you want.
-2. Copy the URL from your browser's address bar. It must contain both a
-   `pageId` and a `buttonId` query parameter, e.g.:
+The tool needs exactly **one** thing: the URL of the page that shows you the
+**list of days / time slots** for the service you want. That URL contains a
+`pageId` and a `buttonId` — and those two IDs are all the watcher needs.
+
+### Step by step
+
+1. Open your city's FrontDeskSuite booking portal in a normal browser. It lives
+   at `https://reservation.frontdesksuite.com/<org>/<service>/`. (Cities usually
+   link to it from their website as *"Termin online buchen" / "book an
+   appointment"*.)
+2. Click through the menus — service category, then location, then the concrete
+   service — until the page shows you a **list of dates** with either time
+   buttons or a *"No available times / Keine freien Termine"* note next to each
+   day.
+3. **Copy the full URL from your browser's address bar** on that page. It looks
+   like this and already contains both IDs:
 
    ```
    https://reservation.frontdesksuite.com/<org>/<service>/ReserveTime/TimeSelection?pageId=...&buttonId=...&culture=en
    ```
 
-That URL is the only argument the tool needs.
+4. Pass that URL (in quotes) as the argument to the tool. Done.
+
+> Tip: if the address bar doesn't update, right-click the location/service
+> button that leads to the day list and choose *"Copy link address"* — that link
+> is the `StartReservation?pageId=...&buttonId=...` URL and works just as well.
+
+### Worked example — City of Wuppertal (Bürgerbüro)
+
+1. Start page: <https://reservation.frontdesksuite.com/wuppertal/buergerbuero/>
+2. Pick the service, then on *"Standortauswahl"* pick your location. You land on
+   the day list (*"Freitag, 5. Juni 2026 — Keine freien Termine …"*).
+3. The address bar now reads (this is a real example):
+
+   ```
+   https://reservation.frontdesksuite.com/wuppertal/buergerbuero/ReserveTime/TimeSelection?pageId=bf0bb16a-b6bf-447f-9fc3-d84d88717193&buttonId=19a21765-ae21-4931-8bc5-6423cfbb9172&culture=de
+   ```
+
+4. Run the watcher with that URL:
+
+   ```bash
+   python3 frontdesk_watcher.py "https://reservation.frontdesksuite.com/wuppertal/buergerbuero/ReserveTime/TimeSelection?pageId=bf0bb16a-b6bf-447f-9fc3-d84d88717193&buttonId=19a21765-ae21-4931-8bc5-6423cfbb9172&culture=de" --watch
+   ```
+
+Different service or city? Just repeat steps 1–3 for that flow and use the URL
+you end up on. The `pageId`/`buttonId` change per service+location; everything
+else stays the same.
 
 ## Usage
 
