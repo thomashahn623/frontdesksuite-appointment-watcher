@@ -116,10 +116,18 @@ fn parse_target(input: &str) -> Result<Target, String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
+struct Location {
+    name: String,
+    times: Vec<String>,
+    free: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 struct Day {
     title: String,
     times: Vec<String>,
     free: bool,
+    locations: Vec<Location>,
 }
 
 fn strip_tags_unescape(s: &str) -> String {
@@ -151,6 +159,30 @@ fn unescape_entities(s: &str) -> String {
         .to_string()
 }
 
+/// Visible HH:MM times in a chunk, falling back to selectTime() arguments.
+/// `selectTime`'s 3rd argument may be quoted with single quotes or with
+/// HTML-escaped double quotes (&quot;...&quot;); accept both.
+fn extract_times(chunk: &str, time_re: &Regex, arg_re: &Regex, ws_re: &Regex) -> Vec<String> {
+    let times: Vec<String> = time_re
+        .captures_iter(chunk)
+        .map(|c| ws_re.replace_all(c[1].trim(), " ").to_string())
+        .collect();
+    if !times.is_empty() || !chunk.contains("selectTime(") {
+        return times;
+    }
+    arg_re
+        .captures_iter(chunk)
+        .map(|c| {
+            let raw = c
+                .get(1)
+                .or_else(|| c.get(2))
+                .map(|m| m.as_str())
+                .unwrap_or("");
+            strip_tags_unescape(raw)
+        })
+        .collect()
+}
+
 fn parse_days(html: &str) -> Vec<Day> {
     // Bound the region to the date list so the global selectTime() function
     // definition further down the page is never mistaken for an available slot.
@@ -166,11 +198,16 @@ fn parse_days(html: &str) -> Vec<Day> {
         .unwrap_or(rest.len());
     let region = &rest[..end];
 
-    let day_split = Regex::new(r#"<div class="date[^"]*one-queue[^"]*">"#).unwrap();
+    // A day block opens with class="date" or class="date one-queue" (but never
+    // the hyphenated "date-list" / "date-text"). The regex crate has no
+    // lookahead, so we require a quote or whitespace right after "date".
+    let day_split = Regex::new(r#"<div class="date(?:"|\s[^"]*")>"#).unwrap();
+    // Per-site accordion nested inside a day; bookable times live one level deeper.
+    let loc_split = Regex::new(r#"<div class="location[\s"]"#).unwrap();
     let header_re = Regex::new(r"(?s)header-text[^>]*>(.*?)</span>").unwrap();
-    let time_re =
-        Regex::new(r"(?s)>\s*(\d{1,2}:\d{2}(?:\s*[AaPp]\.?\s*[Mm]\.?)?)\s*<").unwrap();
-    let selecttime_arg_re = Regex::new(r"(?s)selectTime\([^,]*,[^,]*,\s*'([^']*)'").unwrap();
+    let time_re = Regex::new(r"(?s)>\s*(\d{1,2}:\d{2}(?:\s*[AaPp]\.?\s*[Mm]\.?)?)\s*<").unwrap();
+    let arg_re =
+        Regex::new(r"(?s)selectTime\([^,]*,[^,]*,\s*(?:'([^']*)'|&quot;(.*?)&quot;)").unwrap();
     let ws_re = Regex::new(r"\s+").unwrap();
 
     let mut days = Vec::new();
@@ -183,22 +220,48 @@ fn parse_days(html: &str) -> Vec<Day> {
         if title.is_empty() {
             continue;
         }
-        let has_buttons = seg.contains("selectTime(");
-        let mut times: Vec<String> = time_re
-            .captures_iter(seg)
-            .map(|c| ws_re.replace_all(c[1].trim(), " ").to_string())
-            .collect();
-        if times.is_empty() && has_buttons {
-            times = selecttime_arg_re
-                .captures_iter(seg)
-                .map(|c| strip_tags_unescape(&c[1]))
+
+        let loc_chunks: Vec<&str> = loc_split.split(seg).collect();
+        if loc_chunks.len() > 1 {
+            // multi-location: first chunk is the day header, the rest are sites.
+            let mut locations = Vec::new();
+            for chunk in &loc_chunks[1..] {
+                let name = match header_re.captures(chunk) {
+                    Some(c) => strip_tags_unescape(&c[1]),
+                    None => continue,
+                };
+                if name.is_empty() {
+                    continue;
+                }
+                let lfree = chunk.contains("selectTime(");
+                locations.push(Location {
+                    name,
+                    times: extract_times(chunk, &time_re, &arg_re, &ws_re),
+                    free: lfree,
+                });
+            }
+            let free = locations.iter().any(|l| l.free);
+            let times: Vec<String> = locations
+                .iter()
+                .filter(|l| l.free)
+                .flat_map(|l| l.times.clone())
                 .collect();
+            days.push(Day {
+                title,
+                times,
+                free,
+                locations,
+            });
+        } else {
+            // one-queue: times sit directly in the day block.
+            let has_buttons = seg.contains("selectTime(");
+            days.push(Day {
+                title,
+                times: extract_times(seg, &time_re, &arg_re, &ws_re),
+                free: has_buttons,
+                locations: vec![],
+            });
         }
-        days.push(Day {
-            title,
-            times,
-            free: has_buttons,
-        });
     }
     days
 }
@@ -221,11 +284,20 @@ fn fetch_timeselection_html(target: &Target) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
 
     // 1) tenant root -> session cookies
-    let _ = client.get(target.root_url()).send().map_err(|e| e.to_string())?;
+    let _ = client
+        .get(target.root_url())
+        .send()
+        .map_err(|e| e.to_string())?;
     // 2) category / location page (part of the flow)
-    let _ = client.get(target.index_url()).send().map_err(|e| e.to_string())?;
+    let _ = client
+        .get(target.index_url())
+        .send()
+        .map_err(|e| e.to_string())?;
     // 3) start reservation -> rendered TimeSelection
-    let resp = client.get(target.start_url()).send().map_err(|e| e.to_string())?;
+    let resp = client
+        .get(target.start_url())
+        .send()
+        .map_err(|e| e.to_string())?;
     let resp = resp.error_for_status().map_err(|e| e.to_string())?;
     resp.text().map_err(|e| e.to_string())
 }
@@ -237,7 +309,32 @@ struct CheckResult {
     error: Option<String>,
 }
 
-fn check_once(target: &Target) -> CheckResult {
+/// Restrict a day to free locations whose name contains `needle`
+/// (case-insensitive). Returns None if nothing matches.
+fn apply_location_filter(day: &Day, needle: &str) -> Option<Day> {
+    if day.locations.is_empty() {
+        return None;
+    }
+    let needle = needle.to_lowercase();
+    let keep: Vec<Location> = day
+        .locations
+        .iter()
+        .filter(|l| l.free && l.name.to_lowercase().contains(&needle))
+        .cloned()
+        .collect();
+    if keep.is_empty() {
+        return None;
+    }
+    let times: Vec<String> = keep.iter().flat_map(|l| l.times.clone()).collect();
+    Some(Day {
+        title: day.title.clone(),
+        times,
+        free: true,
+        locations: keep,
+    })
+}
+
+fn check_once(target: &Target, location_filter: Option<&str>) -> CheckResult {
     let page = match fetch_timeselection_html(target) {
         Ok(p) => p,
         Err(e) => {
@@ -258,13 +355,61 @@ fn check_once(target: &Target) -> CheckResult {
         };
     }
     let days = parse_days(&page);
-    let free: Vec<Day> = days.iter().filter(|d| d.free).cloned().collect();
+    let mut free: Vec<Day> = days.iter().filter(|d| d.free).cloned().collect();
+    if let Some(needle) = location_filter {
+        free = free
+            .iter()
+            .filter_map(|d| apply_location_filter(d, needle))
+            .collect();
+    }
     CheckResult {
         ok: true,
         total_days: days.len(),
         free_days: free,
         error: None,
     }
+}
+
+/// Human-readable one-line summary of a free day, including locations if present.
+fn format_day(d: &Day) -> String {
+    let free_locs: Vec<&Location> = d.locations.iter().filter(|l| l.free).collect();
+    if !free_locs.is_empty() {
+        return free_locs
+            .iter()
+            .map(|l| {
+                let t = if l.times.is_empty() {
+                    "?".to_string()
+                } else {
+                    l.times.join(", ")
+                };
+                format!("{} – {} ({})", d.title, l.name, t)
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
+    let t = if d.times.is_empty() {
+        "?".to_string()
+    } else {
+        d.times.join(", ")
+    };
+    format!("{} ({})", d.title, t)
+}
+
+/// Stable signature over (day, location) so a new site opening re-alerts.
+fn signature(free_days: &[Day]) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for d in free_days {
+        let free_locs: Vec<&Location> = d.locations.iter().filter(|l| l.free).collect();
+        if free_locs.is_empty() {
+            parts.push(d.title.clone());
+        } else {
+            for l in free_locs {
+                parts.push(format!("{}|{}", d.title, l.name));
+            }
+        }
+    }
+    parts.sort();
+    parts
 }
 
 // ---------------------------------------------------------------------------
@@ -287,20 +432,17 @@ fn desktop_notify(title: &str, message: &str) {
 }
 
 fn run_notify_command(command: &str, days: &[Day], url: &str) {
-    let summary = days
-        .iter()
-        .map(|d| {
-            let t = if d.times.is_empty() {
-                "?".to_string()
-            } else {
-                d.times.join(", ")
-            };
-            format!("{} ({})", d.title, t)
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    let shell = if cfg!(target_os = "windows") { "cmd" } else { "sh" };
-    let flag = if cfg!(target_os = "windows") { "/C" } else { "-c" };
+    let summary = days.iter().map(format_day).collect::<Vec<_>>().join("; ");
+    let shell = if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "sh"
+    };
+    let flag = if cfg!(target_os = "windows") {
+        "/C"
+    } else {
+        "-c"
+    };
     let _ = Command::new(shell)
         .arg(flag)
         .arg(command)
@@ -319,7 +461,15 @@ fn print_result(res: &CheckResult, as_json: bool, quiet: bool) {
         let free: Vec<serde_json::Value> = res
             .free_days
             .iter()
-            .map(|d| serde_json::json!({"title": d.title, "times": d.times}))
+            .map(|d| {
+                let locs: Vec<serde_json::Value> = d
+                    .locations
+                    .iter()
+                    .filter(|l| l.free)
+                    .map(|l| serde_json::json!({"name": l.name, "times": l.times}))
+                    .collect();
+                serde_json::json!({"title": d.title, "times": d.times, "locations": locs})
+            })
             .collect();
         let obj = serde_json::json!({
             "ok": res.ok,
@@ -343,12 +493,24 @@ fn print_result(res: &CheckResult, as_json: bool, quiet: bool) {
         res.free_days.len()
     );
     for d in &res.free_days {
-        let times = if d.times.is_empty() {
-            "(times available)".to_string()
+        let free_locs: Vec<&Location> = d.locations.iter().filter(|l| l.free).collect();
+        if free_locs.is_empty() {
+            let times = if d.times.is_empty() {
+                "(times available)".to_string()
+            } else {
+                d.times.join(", ")
+            };
+            println!("    ✅ {}: {}", d.title, times);
         } else {
-            d.times.join(", ")
-        };
-        println!("    ✅ {}: {}", d.title, times);
+            for l in free_locs {
+                let times = if l.times.is_empty() {
+                    "(times available)".to_string()
+                } else {
+                    l.times.join(", ")
+                };
+                println!("    ✅ {} – {}: {}", d.title, l.name, times);
+            }
+        }
     }
     if res.free_days.is_empty() && !quiet {
         println!("    No free slots.");
@@ -386,6 +548,10 @@ struct Cli {
     /// Disable desktop notifications.
     #[arg(long)]
     no_desktop_notify: bool,
+    /// Only report locations whose name contains this text (case-insensitive;
+    /// for tenants with a per-site accordion).
+    #[arg(long, value_name = "SUBSTR")]
+    location: Option<String>,
 }
 
 fn watch(cli: &Cli, target: &Target) {
@@ -398,25 +564,16 @@ fn watch(cli: &Cli, target: &Target) {
     }
     let mut last_signature: Option<Vec<String>> = None;
     loop {
-        let res = check_once(target);
+        let res = check_once(target, cli.location.as_deref());
         print_result(&res, cli.json, cli.quiet);
         if res.ok && !res.free_days.is_empty() {
-            let mut signature: Vec<String> =
-                res.free_days.iter().map(|d| d.title.clone()).collect();
-            signature.sort();
-            if Some(&signature) != last_signature.as_ref() {
-                last_signature = Some(signature);
+            let sig = signature(&res.free_days);
+            if Some(&sig) != last_signature.as_ref() {
+                last_signature = Some(sig);
                 let summary = res
                     .free_days
                     .iter()
-                    .map(|d| {
-                        let t = if d.times.is_empty() {
-                            "?".to_string()
-                        } else {
-                            d.times.join(", ")
-                        };
-                        format!("{} ({})", d.title, t)
-                    })
+                    .map(format_day)
                     .collect::<Vec<_>>()
                     .join("; ");
                 if !cli.json {
@@ -462,7 +619,7 @@ fn main() {
         return;
     }
 
-    let res = check_once(&target);
+    let res = check_once(&target, cli.location.as_deref());
     print_result(&res, cli.json, cli.quiet);
     if !res.ok {
         std::process::exit(2);
@@ -481,6 +638,7 @@ mod tests {
     const ALL_BOOKED: &str = include_str!("../../tests/fixtures/all_booked.html");
     const ONE_FREE: &str = include_str!("../../tests/fixtures/one_free.html");
     const FLOWSTATE: &str = include_str!("../../tests/fixtures/flowstate_error.html");
+    const MULTI_LOCATION: &str = include_str!("../../tests/fixtures/multi_location.html");
 
     #[test]
     fn parse_wuppertal_url() {
@@ -534,10 +692,10 @@ mod tests {
 
     #[test]
     fn missing_ids_error() {
-        assert!(parse_target(
-            "https://reservation.frontdesksuite.com/x/y/Home/Index?pageId=only"
-        )
-        .is_err());
+        assert!(
+            parse_target("https://reservation.frontdesksuite.com/x/y/Home/Index?pageId=only")
+                .is_err()
+        );
         assert!(parse_target("not-a-url").is_err());
     }
 
@@ -563,10 +721,7 @@ mod tests {
         let free: Vec<&Day> = days.iter().filter(|d| d.free).collect();
         assert_eq!(free.len(), 1);
         assert_eq!(free[0].title, "Monday, June 8, 2026");
-        assert_eq!(
-            free[0].times,
-            vec!["8:30 AM", "9:00 AM", "1:15 PM"]
-        );
+        assert_eq!(free[0].times, vec!["8:30 AM", "9:00 AM", "1:15 PM"]);
     }
 
     #[test]
@@ -595,5 +750,59 @@ mod tests {
     #[test]
     fn entity_unescape_handles_numeric() {
         assert_eq!(strip_tags_unescape("B&#xFC;rger &amp; Co"), "Bürger & Co");
+    }
+
+    // --- multi-location layout (per-site accordion nested inside each day) ----
+
+    #[test]
+    fn multi_location_finds_slot_one_level_deeper() {
+        let days = parse_days(MULTI_LOCATION);
+        assert_eq!(days.len(), 3);
+        let free: Vec<&Day> = days.iter().filter(|d| d.free).collect();
+        assert_eq!(free.len(), 1);
+        let d = free[0];
+        assert_eq!(d.title, "Donnerstag, 11. Juni 2026");
+        let free_locs: Vec<&Location> = d.locations.iter().filter(|l| l.free).collect();
+        assert_eq!(free_locs.len(), 1);
+        assert!(free_locs[0].name.contains("Langerfeld"));
+        assert_eq!(free_locs[0].times, vec!["08:45", "09:05"]);
+    }
+
+    #[test]
+    fn multi_location_full_sites_stay_booked() {
+        let days = parse_days(MULTI_LOCATION);
+        let thu = days
+            .iter()
+            .find(|d| d.title.starts_with("Donnerstag"))
+            .unwrap();
+        let booked: Vec<&str> = thu
+            .locations
+            .iter()
+            .filter(|l| !l.free)
+            .map(|l| l.name.as_str())
+            .collect();
+        assert!(booked.iter().any(|n| n.contains("Vohwinkel")));
+        assert!(booked.iter().any(|n| n.contains("Ronsdorf")));
+    }
+
+    #[test]
+    fn multi_location_booked_days_have_no_locations() {
+        let days = parse_days(MULTI_LOCATION);
+        let mon = days.iter().find(|d| d.title.starts_with("Montag")).unwrap();
+        assert!(!mon.free);
+        assert!(mon.locations.is_empty());
+        assert!(mon.times.is_empty());
+    }
+
+    #[test]
+    fn location_filter_keeps_matching_site() {
+        let days = parse_days(MULTI_LOCATION);
+        let thu = days
+            .iter()
+            .find(|d| d.title.starts_with("Donnerstag"))
+            .unwrap();
+        assert!(apply_location_filter(thu, "langerfeld").is_some());
+        // Vohwinkel exists but is fully booked -> filtered out.
+        assert!(apply_location_filter(thu, "vohwinkel").is_none());
     }
 }

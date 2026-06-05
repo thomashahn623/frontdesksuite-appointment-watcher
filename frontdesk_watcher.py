@@ -166,13 +166,22 @@ def fetch_timeselection_html(target: Target, timeout: int = 30) -> str:
 # Isolate the day list so the global selectTime() function definition further
 # down the page is never mistaken for an available slot.
 _DATE_LIST_START_RE = re.compile(r'class="[^"]*date-list[^"]*"')
-_DAY_SPLIT_RE = re.compile(r'<div class="date[^"]*one-queue[^"]*">')
+# A day block opens with class="date" or class="date one-queue" (but never
+# "date-list" / "date-text"). The lookahead requires a quote or space right
+# after "date" so the hyphenated helper classes are not split on.
+_DAY_SPLIT_RE = re.compile(r'<div class="date(?=[" ])[^"]*">')
+# Some tenants nest a per-location accordion inside each day (e.g. one block
+# per city office). The bookable times then live one level *deeper* than the
+# day, inside these location blocks.
+_LOCATION_SPLIT_RE = re.compile(r'<div class="location[\s"]')
 _HEADER_RE = re.compile(r'header-text[^>]*>(.*?)</span>', re.S)
 # Visible time on a slot button: "08:30", "8:30", "8:30 AM", "8:30 a.m.".
 _TIME_TEXT_RE = re.compile(r'>\s*(\d{1,2}:\d{2}(?:\s*[AaPp]\.?\s*[Mm]\.?)?)\s*<')
 # Fallback: the 3rd argument of selectTime(queueId, categoryId, 'dateTime', 'hash').
+# Some tenants quote that argument with single quotes, others with HTML-escaped
+# double quotes (&quot;...&quot;); accept both.
 _SELECTTIME_ARG_RE = re.compile(
-    r"selectTime\([^,]*,[^,]*,\s*'([^']*)'", re.S
+    r"selectTime\([^,]*,[^,]*,\s*(?:'([^']*)'|&quot;(.*?)&quot;)", re.S
 )
 
 
@@ -180,15 +189,39 @@ def _clean(s: str) -> str:
     return html_lib.unescape(re.sub(r"<[^>]+>", "", s)).strip()
 
 
+def _extract_times(chunk: str) -> List[str]:
+    """Visible HH:MM times in a chunk, falling back to selectTime() arguments."""
+    times = _TIME_TEXT_RE.findall(chunk)
+    if not times and "selectTime(" in chunk:
+        times = [a or b for a, b in _SELECTTIME_ARG_RE.findall(chunk)]
+        times = [_clean(t) for t in times]
+    return [re.sub(r"\s+", " ", t).strip() for t in times]
+
+
+@dataclass
+class Location:
+    name: str
+    times: List[str] = field(default_factory=list)
+    free: bool = False
+
+
 @dataclass
 class Day:
     title: str
     times: List[str] = field(default_factory=list)
     free: bool = False
+    locations: List[Location] = field(default_factory=list)
 
 
 def parse_days(page_html: str) -> List[Day]:
-    """Parse the day blocks into a list of Day(title, times, free)."""
+    """Parse the day blocks into a list of Day(title, times, free, locations).
+
+    Handles two layouts:
+
+    * one-queue   – the times (or "no times" marker) sit directly in the day.
+    * multi-location – each day expands into one ``<div class="location">`` per
+      site; the times live inside those, one level deeper.
+    """
     # Bound the region to the date list to avoid the script section at the end.
     start_m = _DATE_LIST_START_RE.search(page_html)
     start = start_m.start() if start_m else 0
@@ -207,12 +240,29 @@ def parse_days(page_html: str) -> List[Day]:
         title = _clean(hm.group(1))
         if not title:
             continue
-        has_buttons = "selectTime(" in seg
-        times = _TIME_TEXT_RE.findall(seg)
-        if not times and has_buttons:
-            times = [_clean(t) for t in _SELECTTIME_ARG_RE.findall(seg)]
-        times = [re.sub(r"\s+", " ", t).strip() for t in times]
-        days.append(Day(title=title, times=times, free=has_buttons))
+
+        loc_chunks = _LOCATION_SPLIT_RE.split(seg)
+        if len(loc_chunks) > 1:
+            # multi-location: the first chunk is the day header, the rest are sites.
+            locations: List[Location] = []
+            for chunk in loc_chunks[1:]:
+                lm = _HEADER_RE.search(chunk)
+                if not lm:
+                    continue
+                name = _clean(lm.group(1))
+                if not name:
+                    continue
+                lfree = "selectTime(" in chunk
+                locations.append(
+                    Location(name=name, times=_extract_times(chunk), free=lfree)
+                )
+            free = any(loc.free for loc in locations)
+            times = [t for loc in locations if loc.free for t in loc.times]
+            days.append(Day(title=title, times=times, free=free, locations=locations))
+        else:
+            # one-queue: times sit directly in the day block.
+            has_buttons = "selectTime(" in seg
+            days.append(Day(title=title, times=_extract_times(seg), free=has_buttons))
     return days
 
 
@@ -246,9 +296,7 @@ def desktop_notify(title: str, message: str) -> None:
 def run_notify_command(command: str, days: List[Day], url: str) -> None:
     env = dict(os.environ)
     env["FDW_COUNT"] = str(len(days))
-    env["FDW_DAYS"] = "; ".join(
-        f"{d.title} ({', '.join(d.times) if d.times else '?'})" for d in days
-    )
+    env["FDW_DAYS"] = "; ".join(_format_day(d) for d in days)
     env["FDW_URL"] = url
     try:
         subprocess.run(command, shell=True, env=env, check=False, timeout=30)
@@ -269,7 +317,22 @@ class CheckResult:
     error: Optional[str] = None
 
 
-def check_once(target: Target) -> CheckResult:
+def _apply_location_filter(day: Day, needle: str) -> Optional[Day]:
+    """Restrict a day to locations whose name contains ``needle`` (case-insensitive).
+
+    Returns a new Day with only the matching free locations, or None if nothing
+    matches. Days without a location accordion only match if the filter is empty.
+    """
+    if not day.locations:
+        return None  # a filter was requested but this day has no named locations
+    keep = [loc for loc in day.locations if loc.free and needle.lower() in loc.name.lower()]
+    if not keep:
+        return None
+    times = [t for loc in keep for t in loc.times]
+    return Day(title=day.title, times=times, free=True, locations=keep)
+
+
+def check_once(target: Target, location_filter: Optional[str] = None) -> CheckResult:
     try:
         page = fetch_timeselection_html(target)
     except Exception as e:
@@ -278,6 +341,8 @@ def check_once(target: Target) -> CheckResult:
         return CheckResult(ok=False, error="FlowState/session error – flow could not be started")
     days = parse_days(page)
     free = [d for d in days if d.free]
+    if location_filter:
+        free = [fd for fd in (_apply_location_filter(d, location_filter) for d in free) if fd]
     return CheckResult(ok=True, total_days=len(days), free_days=free)
 
 
@@ -289,7 +354,17 @@ def print_result(res: CheckResult, as_json: bool, quiet: bool) -> None:
             "ok": res.ok,
             "error": res.error,
             "total_days": res.total_days,
-            "free_days": [{"title": d.title, "times": d.times} for d in res.free_days],
+            "free_days": [
+                {
+                    "title": d.title,
+                    "times": d.times,
+                    "locations": [
+                        {"name": loc.name, "times": loc.times}
+                        for loc in d.locations if loc.free
+                    ],
+                }
+                for d in res.free_days
+            ],
         }, ensure_ascii=False))
         return
     if not res.ok:
@@ -300,29 +375,56 @@ def print_result(res: CheckResult, as_json: bool, quiet: bool) -> None:
     print(f"[{stamp}] checked {res.total_days} day(s), "
           f"{len(res.free_days)} with free slots.")
     for d in res.free_days:
-        times = ", ".join(d.times) if d.times else "(times available)"
-        print(f"    ✅ {d.title}: {times}")
+        free_locs = [loc for loc in d.locations if loc.free]
+        if free_locs:
+            for loc in free_locs:
+                times = ", ".join(loc.times) if loc.times else "(times available)"
+                print(f"    ✅ {d.title} – {loc.name}: {times}")
+        else:
+            times = ", ".join(d.times) if d.times else "(times available)"
+            print(f"    ✅ {d.title}: {times}")
     if not res.free_days and not quiet:
         print("    No free slots.")
 
 
+def _format_day(d: Day) -> str:
+    """Human-readable one-line summary of a free day, with locations if present."""
+    free_locs = [loc for loc in d.locations if loc.free]
+    if free_locs:
+        return "; ".join(
+            f"{d.title} – {loc.name} ({', '.join(loc.times) if loc.times else '?'})"
+            for loc in free_locs
+        )
+    return f"{d.title} ({', '.join(d.times) if d.times else '?'})"
+
+
+def _signature(free_days: List[Day]) -> tuple:
+    """A stable key over (day, location) so a new site opening re-alerts."""
+    parts = []
+    for d in free_days:
+        free_locs = [loc.name for loc in d.locations if loc.free]
+        if free_locs:
+            parts.extend((d.title, name) for name in free_locs)
+        else:
+            parts.append((d.title, ""))
+    return tuple(sorted(parts))
+
+
 def watch(target: Target, interval: int, quiet: bool, as_json: bool,
-          notify_command: Optional[str], desktop: bool) -> None:
+          notify_command: Optional[str], desktop: bool,
+          location_filter: Optional[str] = None) -> None:
     if not as_json:
         print(f"Watching every {interval}s. Stop with Ctrl+C.\n"
               f"Booking page: {target.landing_url}\n")
     last_signature: Optional[tuple] = None
     while True:
-        res = check_once(target)
+        res = check_once(target, location_filter=location_filter)
         print_result(res, as_json, quiet)
         if res.ok and res.free_days:
-            signature = tuple(sorted(d.title for d in res.free_days))
+            signature = _signature(res.free_days)
             if signature != last_signature:  # only alert on a *new* opening
                 last_signature = signature
-                summary = "; ".join(
-                    f"{d.title} ({', '.join(d.times) if d.times else '?'})"
-                    for d in res.free_days
-                )
+                summary = "; ".join(_format_day(d) for d in res.free_days)
                 if not as_json:
                     bar = "=" * 60
                     print(f"\n{bar}\n\U0001F6A8 FREE SLOTS FOUND!\n{summary}\n"
@@ -360,6 +462,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                          "(env: FDW_COUNT, FDW_DAYS, FDW_URL)")
     ap.add_argument("--no-desktop-notify", action="store_true",
                     help="disable macOS/Linux desktop notifications")
+    ap.add_argument("--location", metavar="SUBSTR",
+                    help="only report locations whose name contains this text "
+                         "(case-insensitive; for tenants with a per-site accordion)")
     args = ap.parse_args(argv)
 
     try:
@@ -370,10 +475,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.watch:
         watch(target, args.interval, args.quiet, args.json,
-              args.notify_command, desktop=not args.no_desktop_notify)
+              args.notify_command, desktop=not args.no_desktop_notify,
+              location_filter=args.location)
         return 0
 
-    res = check_once(target)
+    res = check_once(target, location_filter=args.location)
     print_result(res, args.json, args.quiet)
     if not res.ok:
         return 2

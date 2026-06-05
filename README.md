@@ -32,6 +32,20 @@ booking flow to get a valid session first:
 Slot detection is **locale-independent**: it keys off the `selectTime(` buttons,
 not on translated strings, so it works for `culture=en`, `culture=de`, etc.
 
+### Two day layouts (single vs. multiple locations)
+
+FrontDeskSuite renders the day list in one of two shapes, and the watcher
+handles both:
+
+- **Single queue** — the times (or a *"no times"* note) sit directly inside each
+  day block. Output is one line per free day.
+- **Per-location accordion** — some services group several offices under one
+  booking flow. Each day then expands into one block **per location**, and the
+  bookable times live **one level deeper**, inside the location. The watcher
+  parses that nested level, so a day where only *one* office has a slot is still
+  detected. Use `--location <text>` to only report offices whose name matches
+  (e.g. `--location vohwinkel`).
+
 ## Installation
 
 ```bash
@@ -122,6 +136,7 @@ python3 frontdesk_watcher.py "<booking-url>" --watch \
 | `--json` | Emit machine-readable JSON per check. |
 | `--notify-command CMD` | Shell command run on a *new* opening. Environment: `FDW_COUNT`, `FDW_DAYS`, `FDW_URL`. |
 | `--no-desktop-notify` | Disable the macOS/Linux desktop notification. |
+| `--location SUBSTR` | Only report locations whose name contains this text (case-insensitive). For services with a per-location accordion. |
 
 On a new opening the watcher prints an alert banner, sends a best-effort desktop
 notification (macOS `osascript` / Linux `notify-send`) and runs your
@@ -141,6 +156,13 @@ notification (macOS `osascript` / Linux `notify-send`) and runs your
 Monday, June 8, 2026 (08:30, 09:00, 11:15)
 Book now: https://reservation.frontdesksuite.com/<org>/<service>/Home/Index?pageId=...&culture=en
 ============================================================
+```
+
+For a service with a per-location accordion, the office name is shown per day:
+
+```
+[2026-06-11 10:00:31] checked 15 day(s), 1 with free slots.
+    ✅ Donnerstag, 11. Juni 2026 – Bürgerbüro Langerfeld: 08:45, 08:50, 09:05
 ```
 
 ### Run it in the background (Linux, systemd)
@@ -193,10 +215,10 @@ covered by a pytest suite; the Rust port runs the same fixtures through
 ```bash
 # Python
 pip install -r requirements-dev.txt
-pytest                      # 23 tests
+pytest                      # 29 tests
 
 # Rust
-cd rust && cargo test       # 12 tests
+cd rust && cargo test       # 16 tests
 ```
 
 Both suites run in CI on every push (see

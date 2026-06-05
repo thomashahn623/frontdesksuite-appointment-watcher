@@ -45,3 +45,26 @@ def test_quiet_suppresses_output_when_nothing_free(monkeypatch, all_booked_html,
     out = capsys.readouterr().out
     assert rc == 1
     assert out.strip() == ""
+
+
+def test_json_output_includes_locations(monkeypatch, multi_location_html, capsys):
+    patch_fetch(monkeypatch, multi_location_html)
+    w.main([URL, "--json"])
+    data = json.loads(capsys.readouterr().out.strip())
+    assert len(data["free_days"]) == 1
+    locs = data["free_days"][0]["locations"]
+    assert [loc["name"] for loc in locs] == [
+        "Bürgerbüro Langerfeld. Schwelmer Str. 15, 42389 Wuppertal"
+    ]
+    assert locs[0]["times"] == ["08:45", "09:05"]
+
+
+def test_location_filter_keeps_matching_site(monkeypatch, multi_location_html):
+    patch_fetch(monkeypatch, multi_location_html)
+    assert w.main([URL, "--location", "langerfeld"]) == 0
+
+
+def test_location_filter_drops_when_only_full_site_matches(monkeypatch, multi_location_html):
+    patch_fetch(monkeypatch, multi_location_html)
+    # Vohwinkel exists but is fully booked -> exit code 1 (nothing free).
+    assert w.main([URL, "--location", "vohwinkel"]) == 1

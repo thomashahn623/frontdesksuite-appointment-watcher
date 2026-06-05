@@ -28,3 +28,8 @@ def one_free_html() -> str:
 @pytest.fixture
 def flowstate_html() -> str:
     return load_fixture("flowstate_error.html")
+
+
+@pytest.fixture
+def multi_location_html() -> str:
+    return load_fixture("multi_location.html")

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="de">
+<head><title>Bürgerbüros</title></head>
+<body>
+<form>
+<input type="hidden" name="queueId" id="queueId" />
+<div class="section date-list ">
+  <div class="date">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Montag, 8. Juni 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <span>Keine freien Termine</span>
+      </div>
+    </div>
+  </div>
+  <div class="date">
+    <a href="#" class="title title-padded d-flex">
+      <div class="date-text">
+        <div><i class="expand-gfx far fa-plus-square "></i></div>
+        <span class="header-text">Donnerstag, 11. Juni 2026</span>
+      </div>
+    </a>
+    <div class="location " style="display: none;">
+      <div class=" title-padded d-flex">
+        <span class="not-available header-text">Bürgerbüro Vohwinkel. Rubensstr. 4, 42329 Wuppertal</span>
+        <div class="ml-auto d-flex align-items-center text-danger warning-message">
+          <span>Keine freien Termine</span>
+        </div>
+      </div>
+    </div>
+    <div class="location " style="display: none;">
+      <a href="#" class="location-name title-padded d-flex">
+        <div>
+          <i class="expand-gfx far fa-plus-square "></i>
+          <span class="header-text">Bürgerbüro Langerfeld. Schwelmer Str. 15, 42389 Wuppertal</span>
+        </div>
+      </a>
+      <ul class="times-list " style="display: none;">
+        <li class="time ">
+          <a class="time-container" href="#"
+             onclick="selectTime(20263, 59343, &quot;2026-06-11T08:45:00&#x2B;02:00&quot;, '75b943d4'); return false;">
+            <span class="mdc-button__label available-time">08:45</span>
+          </a>
+        </li>
+        <li class="time ">
+          <a class="time-container" href="#"
+             onclick="selectTime(20263, 59343, &quot;2026-06-11T09:05:00&#x2B;02:00&quot;, 'aa11bb22'); return false;">
+            <span class="mdc-button__label available-time">09:05</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+    <div class="location " style="display: none;">
+      <div class=" title-padded d-flex">
+        <span class="not-available header-text">Bürgerbüro Ronsdorf. Marktstr. 21, 42369 Wuppertal</span>
+        <div class="ml-auto d-flex align-items-center text-danger warning-message">
+          <span>Keine freien Termine</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="date">
+    <div class="title title-padded d-flex">
+      <span class="not-available header-text">Freitag, 12. Juni 2026</span>
+      <div class="ml-auto d-flex align-items-center text-danger warning-message">
+        <span>Keine freien Termine</span>
+      </div>
+    </div>
+  </div>
+</div>
+<input name="__RequestVerificationToken" type="hidden" value="CfDJ8FAKE" /></form>
+<script>
+  function selectTime(queueId, categoryId, dateTime, timeHash) {
+    submitCommand('SubmitTimeSelection');
+  }
+</script>
+</body>
+</html>
