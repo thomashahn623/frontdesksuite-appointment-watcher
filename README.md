@@ -234,6 +234,10 @@ Both suites run in CI on every push (see
 - Be a good citizen: keep intervals reasonable and don't run many watchers at
   once against the same office.
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the release history.
+
 ## License
 
 [MIT](LICENSE) © 2026 Thomas Hahn

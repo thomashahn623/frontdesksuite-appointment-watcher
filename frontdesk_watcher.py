@@ -59,6 +59,8 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+__version__ = "0.2.0"
+
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -449,6 +451,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         description="Watch a FrontDeskSuite booking page for available appointment slots.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    ap.add_argument("--version", action="version",
+                    version=f"%(prog)s {__version__}")
     ap.add_argument("url", help="Booking URL containing pageId and buttonId "
                                 "(copy it from the time-selection page in your browser)")
     ap.add_argument("--watch", action="store_true", help="keep polling in a loop")

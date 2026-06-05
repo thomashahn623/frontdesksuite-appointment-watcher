@@ -1,6 +1,6 @@
 [package]
 name = "frontdesk-watcher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Watch a FrontDeskSuite booking page and get notified when appointment slots open up."
 license = "MIT"

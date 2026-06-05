@@ -524,6 +524,7 @@ fn print_result(res: &CheckResult, as_json: bool, quiet: bool) {
 #[derive(Parser, Debug)]
 #[command(
     name = "frontdesk-watcher",
+    version,
     about = "Watch a FrontDeskSuite booking page for available appointment slots."
 )]
 struct Cli {
